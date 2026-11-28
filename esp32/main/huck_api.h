@@ -11,7 +11,7 @@
 #include "events.h"
 
 typedef struct {
-    double amount;          /* bottle: amount */
+    double amount;          /* bottle: default amount */
     const char *units;      /* "ml" / "oz" */
     const char *type;       /* "Formula", "Breast Milk", ... */
     const char *nursing_side; /* "left" / "right" */
@@ -27,7 +27,8 @@ const char *huck_child_name(void);
 /* -- deck events (dispatcher) ------------------------------------------- */
 int huck_session_active(session_kind_t kind, bool *active);
 int huck_log_diaper(const char *mode, double pressed_at);
-int huck_log_bottle(double pressed_at);
+/* amount <= 0 logs the configured default. */
+int huck_log_bottle(double pressed_at, double amount);
 int huck_start_sleep(void);
 int huck_complete_sleep(void);
 int huck_start_nursing(void);

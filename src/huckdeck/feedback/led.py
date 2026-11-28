@@ -132,7 +132,7 @@ class StatusLed:
                 self._retrying = False
                 self._led.color = RED
                 self._revert_after(5.0)
-            case "sending" | "ignored" | "remote":
+            case "sending" | "ignored" | "remote" | "adjusting":
                 pass  # "remote" session changes reach the LED via set_sessions()
 
     def close(self) -> None:

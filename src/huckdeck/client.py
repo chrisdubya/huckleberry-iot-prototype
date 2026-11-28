@@ -201,13 +201,14 @@ class HuckClient:
         await self._fresh()
         await self._api.log_diaper(self.child_uid, start_time=pressed_at, mode=mode)
 
-    async def log_bottle(self, pressed_at: datetime) -> None:
+    async def log_bottle(self, pressed_at: datetime, amount: float | None = None) -> None:
+        """Log a bottle; `amount` overrides config.yaml's default (same units)."""
         bottle = self._config.get("bottle", {})
         await self._fresh()
         await self._api.log_bottle(
             self.child_uid,
             start_time=pressed_at,
-            amount=float(bottle.get("amount", 120)),
+            amount=float(bottle.get("amount", 120)) if amount is None else amount,
             bottle_type=bottle.get("type", "Formula"),
             units=bottle.get("units", "ml"),
         )

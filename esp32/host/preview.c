@@ -122,6 +122,7 @@ int main(int argc, char **argv)
     display_init(&panes, NOW); state_nursing(); capture("nursing in progress", NOW);
     display_init(&panes, NOW); state_asleep(); capture("asleep", NOW);
     display_init(&panes, NOW); capture("nothing logged yet", NOW);
+    display_init(&panes, NOW); state_idle(); display_on_event(ST_ADJUSTING, ACT_BOTTLE, "3.5 oz", NOW); capture("bottle pressed: pick the amount", NOW);
     display_init(&panes, NOW); state_idle(); display_on_event(ST_SENDING, ACT_POO, "", NOW); capture("button pressed", NOW);
     display_init(&panes, NOW); state_idle(); display_on_event(ST_SUCCESS, ACT_POO, "", NOW); capture("logged", NOW);
     display_init(&panes, NOW); state_idle(); display_on_event(ST_SUCCESS, ACT_NURSING_START, "", NOW); capture("nursing started", NOW);

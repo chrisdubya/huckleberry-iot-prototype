@@ -18,6 +18,7 @@ typedef struct {
     bool time_valid;
     session_kind_t kind;   /* KIND_SLEEP/KIND_NURSING for toggle presses, else KIND_NONE */
     bool resolved;         /* toggle action confirmed against the server */
+    double amount;         /* bottle: the adjusted amount (0 = the configured default) */
 } event_t;
 
 static struct {
@@ -30,6 +31,12 @@ static struct {
     bool active[KIND_COUNT];  /* local state, persisted */
     bool remote[KIND_COUNT];  /* last state known to be on the server */
     int pending[KIND_COUNT];  /* toggle presses still in flight */
+    /* bottle adjust step */
+    double bottle_amount, bottle_step, adjust_seconds;
+    const char *bottle_units;
+    bool adjusting;
+    event_t adjust;         /* the bottle press waiting for its amount */
+    double adjust_deadline; /* uptime */
 } S;
 
 static session_kind_t toggle_kind(button_event_t event)
@@ -75,9 +82,20 @@ void dispatcher_init(double debounce_seconds, status_cb_t on_event)
     memset(&S, 0, sizeof(S));
     S.debounce = debounce_seconds;
     S.on_event = on_event;
+    S.bottle_units = "";
     hd_state_load(&S.active[KIND_SLEEP], &S.active[KIND_NURSING]);
     for (int k = 0; k < KIND_COUNT; k++)
         S.remote[k] = S.active[k];
+}
+
+void dispatcher_set_bottle(double amount, const char *units, double step, double adjust_seconds)
+{
+    hd_lock();
+    S.bottle_amount = amount;
+    S.bottle_units = units;
+    S.bottle_step = step;
+    S.adjust_seconds = adjust_seconds;
+    hd_unlock();
 }
 
 bool dispatcher_sleep_active(void)
@@ -127,15 +145,77 @@ static void settle(session_kind_t kind)
         set_active(kind, S.remote[kind]);
 }
 
+/* -- bottle amount ------------------------------------------------------ */
+
+static void format_amount(double amount, char *out, int n)
+{
+    snprintf(out, n, "%g%s%s", amount, S.bottle_units[0] ? " " : "", S.bottle_units);
+}
+
+/* Move the pending amount and restart the countdown to logging it. Call locked;
+ * the caller reports ST_ADJUSTING with `detail` after unlocking. */
+static void step_adjust(int steps, double uptime, char *detail, int n)
+{
+    S.adjust.amount += steps * S.bottle_step;
+    if (S.adjust.amount < S.bottle_step)
+        S.adjust.amount = S.bottle_step;
+    S.adjust_deadline = uptime + S.adjust_seconds;
+    format_amount(S.adjust.amount, detail, n);
+}
+
+/* Queue the pending bottle at the amount it was left on. Call locked; returns
+ * false if nothing was pending or the queue is full. */
+static bool finish_adjust(double uptime, char *detail, int n)
+{
+    if (!S.adjusting)
+        return false;
+    S.adjusting = false;
+    /* a tap that lands just after the window closes must not log a second
+     * bottle or start a session */
+    static const button_event_t guarded[] = {BTN_BOTTLE, BTN_SLEEP_TOGGLE, BTN_NURSING_TOGGLE};
+    for (int i = 0; i < 3; i++) {
+        S.last_press[guarded[i]] = uptime;
+        S.has_last_press[guarded[i]] = true;
+    }
+    if (S.count >= QUEUE_SIZE) {
+        hd_log(TAG, "Queue full; dropping %s", EVENT_LABELS[ACT_BOTTLE]);
+        return false;
+    }
+    S.queue[(S.head + S.count) % QUEUE_SIZE] = S.adjust;
+    S.count++;
+    char amount[24];
+    format_amount(S.adjust.amount, amount, sizeof(amount));
+    snprintf(detail, n, "%s %s", EVENT_LABELS[ACT_BOTTLE], amount);
+    return true;
+}
+
 void dispatcher_press(button_event_t event)
 {
     if (event < 0 || event >= BTN_COUNT)
         return;
     double uptime = hd_uptime();
+    char detail[48];
     hd_lock();
+    if (S.adjusting) {
+        int steps = event == BTN_SLEEP_TOGGLE ? -1 : event == BTN_NURSING_TOGGLE ? 1 : 0;
+        if (steps) {
+            step_adjust(steps, uptime, detail, sizeof(detail));
+            hd_unlock();
+            S.on_event(ST_ADJUSTING, ACT_BOTTLE, detail);
+            return;
+        }
+        bool queued = finish_adjust(uptime, detail, sizeof(detail));
+        hd_unlock();
+        if (queued) {
+            S.on_event(ST_SENDING, ACT_BOTTLE, detail);
+            hd_event_signal();
+        }
+        if (event == BTN_BOTTLE)
+            return; /* the second press was the confirmation */
+        hd_lock();
+    }
     if (S.has_last_press[event] && uptime - S.last_press[event] < S.debounce) {
         hd_unlock();
-        char detail[48];
         snprintf(detail, sizeof(detail), "double-press: %s", BUTTON_EVENT_NAMES[event]);
         S.on_event(ST_IGNORED, ACT_NONE, detail);
         return;
@@ -148,6 +228,17 @@ void dispatcher_press(button_event_t event)
     ev.pressed_at = hd_now();
     ev.pressed_uptime = uptime;
     ev.time_valid = hd_time_valid();
+    if (event == BTN_BOTTLE && S.adjust_seconds > 0) {
+        ev.action = ACT_BOTTLE;
+        ev.amount = S.bottle_amount;
+        S.adjust = ev;
+        S.adjusting = true;
+        step_adjust(0, uptime, detail, sizeof(detail));
+        hd_unlock();
+        S.on_event(ST_ADJUSTING, ACT_BOTTLE, detail);
+        hd_event_signal(); /* so the dispatcher task starts watching the deadline */
+        return;
+    }
     if (ev.kind != KIND_NONE) {
         bool active = S.active[ev.kind];
         ev.action = active ? stop_action(ev.kind) : start_action(ev.kind);
@@ -209,7 +300,7 @@ static int send(const event_t *ev)
     case ACT_PEE: return huck_log_diaper("pee", pressed_at(ev));
     case ACT_POO: return huck_log_diaper("poo", pressed_at(ev));
     case ACT_BOTH: return huck_log_diaper("both", pressed_at(ev));
-    case ACT_BOTTLE: return huck_log_bottle(pressed_at(ev));
+    case ACT_BOTTLE: return huck_log_bottle(pressed_at(ev), ev->amount);
     case ACT_SLEEP_START: return huck_start_sleep();
     case ACT_SLEEP_STOP: return huck_complete_sleep();
     case ACT_NURSING_START: return huck_start_nursing();
@@ -269,8 +360,22 @@ static void send_with_retry(event_t *ev)
     }
 }
 
+bool dispatcher_adjusting(void)
+{
+    hd_lock();
+    bool v = S.adjusting;
+    hd_unlock();
+    return v;
+}
+
 void dispatcher_process(void)
 {
+    char detail[48];
+    hd_lock();
+    bool queued = S.adjusting && hd_uptime() >= S.adjust_deadline && finish_adjust(hd_uptime(), detail, sizeof(detail));
+    hd_unlock();
+    if (queued)
+        S.on_event(ST_SENDING, ACT_BOTTLE, detail);
     for (;;) {
         hd_lock();
         if (!S.count) {

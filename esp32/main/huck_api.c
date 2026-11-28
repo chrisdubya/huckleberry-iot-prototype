@@ -232,11 +232,12 @@ int huck_log_diaper(const char *mode, double pressed_at)
 
 /* -- bottle ------------------------------------------------------------- */
 
-int huck_log_bottle(double pressed_at)
+int huck_log_bottle(double pressed_at, double amount)
 {
     double now = hd_now();
     double offset = huck_tz_offset_minutes(now);
-    double amount = H.config.amount;
+    if (amount <= 0)
+        amount = H.config.amount;
     const char *type = H.config.type, *units = H.config.units;
     char path[96];
     doc_path(path, sizeof(path), "feed", NULL);

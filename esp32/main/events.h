@@ -40,6 +40,7 @@ typedef enum {
     ST_FAILED,
     ST_IGNORED,
     ST_REMOTE,
+    ST_ADJUSTING, /* the bottle amount being picked; detail is the amount ("3.5 oz") */
 } status_t;
 
 static const char *const EVENT_LABELS[ACT_COUNT] = {
