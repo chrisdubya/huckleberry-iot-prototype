@@ -33,6 +33,8 @@ static const char *NURSING_EMOJI = "\xF0\x9F\xA4\xB1";             /* 🤱 */
 static const char *SLEEP_EMOJI = "\xF0\x9F\x98\xB4";               /* 😴 */
 static const char *BOTTLE_EMOJI = "\xF0\x9F\x8D\xBC";              /* 🍼 */
 
+#define ADJUST_HINT "- sleep   nursing +   bottle = log"
+
 typedef struct {
     bool active;
     char title[40];
@@ -604,7 +606,6 @@ static void set_overlay(const char *title, const char *sub, const char *mark, bo
 
 void display_on_event(status_t status, action_t action, const char *detail, double now)
 {
-    (void)detail;
     char title[40] = "";
     if (action >= 0 && action < ACT_COUNT) {
         snprintf(title, sizeof(title), "%s", EVENT_LABELS[action]);
@@ -631,6 +632,13 @@ void display_on_event(status_t status, action_t action, const char *detail, doub
     case ST_REMOTE:
         set_overlay(title, "from the app", "", true, now + REMOTE_SECONDS);
         break;
+    case ST_ADJUSTING: {
+        char amount[96]; /* set_overlay() trims it to the title's size */
+        snprintf(amount, sizeof(amount), "%s %s", title, detail);
+        D.last_input = now;
+        set_overlay(amount, ADJUST_HINT, "", false, 0);
+        break;
+    }
     case ST_IGNORED:
         break;
     }

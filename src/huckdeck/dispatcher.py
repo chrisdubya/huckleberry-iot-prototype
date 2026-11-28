@@ -15,6 +15,12 @@ Huckleberry — not this process — owns the truth about whether one is running
 
 The local state still persists to a JSON file so the LED is right immediately
 after a restart, before the listeners have connected.
+
+The bottle button opens a short adjust step instead of logging straight away
+(when `adjust_seconds` > 0): the amount starts at the configured default, the
+sleep button takes a step off and the nursing button adds one, and it logs on
+a second bottle press, on any diaper press, or once `adjust_seconds` pass
+without a press. The entry keeps the time of the first bottle press.
 """
 
 from __future__ import annotations
@@ -49,6 +55,13 @@ EVENT_LABELS = {
 # Toggle button event -> session kind.
 TOGGLES = {"sleep_toggle": "sleep", "nursing_toggle": "nursing"}
 
+# While a bottle amount is being adjusted: button event -> steps.
+ADJUST_STEPS = {"sleep_toggle": -1, "nursing_toggle": +1}
+
+
+def format_amount(amount: float, units: str) -> str:
+    return f"{amount:g} {units}".strip()
+
 
 @dataclass
 class Event:
@@ -56,12 +69,23 @@ class Event:
     pressed_at: datetime
     kind: str | None = None  # "sleep"/"nursing" for toggle presses
     resolved: bool = False  # toggle action confirmed against the server
+    amount: float | None = None  # bottle: the adjusted amount (None = the configured default)
+
+
+@dataclass
+class Adjust:
+    """A bottle press waiting for its amount to be settled."""
+
+    amount: float
+    pressed_at: datetime
+    timer: asyncio.TimerHandle | None = None
 
 
 # Status callback contract: on_event(status, action, detail).
-# status ∈ {"sending", "success", "retrying", "failed", "ignored", "remote"};
+# status ∈ {"sending", "success", "retrying", "failed", "ignored", "remote", "adjusting"};
 # action is an EVENT_LABELS key ("" for ignored); detail is display text.
 # "remote" reports a session started/stopped somewhere other than this deck.
+# "adjusting" reports the bottle amount being picked; detail is the amount ("3.5 oz").
 StatusCallback = Callable[[str, str, str], None]
 
 
@@ -72,11 +96,20 @@ class Dispatcher:
         state_path: Path,
         debounce_seconds: float,
         on_event: StatusCallback,
+        bottle_amount: float = 0.0,
+        bottle_units: str = "",
+        bottle_step: float = 0.5,
+        adjust_seconds: float = 0.0,
     ) -> None:
         self._client = client
         self._state_path = state_path
         self._debounce = debounce_seconds
         self._on_event = on_event
+        self._bottle_amount = bottle_amount
+        self._bottle_units = bottle_units
+        self._bottle_step = bottle_step
+        self._adjust_seconds = adjust_seconds  # 0 = the bottle button logs the default straight away
+        self._adjust: Adjust | None = None
         self._queue: asyncio.Queue[Event] = asyncio.Queue()
         self._last_press: dict[str, datetime] = {}
         self._state = self._load_state()
@@ -126,11 +159,23 @@ class Dispatcher:
     def press(self, event_name: str) -> None:
         """Called by the input layer. Resolves toggles and enqueues."""
         now = datetime.now()
+        if self._adjust is not None:
+            if event_name in ADJUST_STEPS:
+                self._step_adjust(ADJUST_STEPS[event_name])
+                return
+            self._finish_adjust()
+            if event_name == "bottle":
+                return  # the second press was the confirmation
         last = self._last_press.get(event_name)
         if last is not None and (now - last).total_seconds() < self._debounce:
             self._on_event("ignored", "", f"double-press: {event_name}")
             return
         self._last_press[event_name] = now
+
+        if event_name == "bottle" and self._adjust_seconds > 0:
+            self._adjust = Adjust(amount=self._bottle_amount, pressed_at=now)
+            self._step_adjust(0)
+            return
 
         kind = TOGGLES.get(event_name)
         if kind is not None:
@@ -144,10 +189,38 @@ class Dispatcher:
         self._on_event("sending", action, EVENT_LABELS[action])
         self._queue.put_nowait(Event(action=action, pressed_at=now, kind=kind))
 
+    # -- bottle amount ---------------------------------------------------
+
+    def _step_adjust(self, steps: int) -> None:
+        """Move the pending amount, show it, and restart the countdown to logging it."""
+        adjust = self._adjust
+        assert adjust is not None
+        adjust.amount = max(adjust.amount + steps * self._bottle_step, self._bottle_step)
+        if adjust.timer is not None:
+            adjust.timer.cancel()
+        adjust.timer = asyncio.get_running_loop().call_later(self._adjust_seconds, self._finish_adjust)
+        self._on_event("adjusting", "bottle", format_amount(adjust.amount, self._bottle_units))
+
+    def _finish_adjust(self) -> None:
+        """Log the pending bottle at the amount it was left on."""
+        adjust, self._adjust = self._adjust, None
+        if adjust is None:
+            return
+        if adjust.timer is not None:
+            adjust.timer.cancel()
+        # a tap that lands just after the window closes must not log a second
+        # bottle or start a session
+        now = datetime.now()
+        for name in ("bottle", *ADJUST_STEPS):
+            self._last_press[name] = now
+        self._on_event("sending", "bottle", f"{EVENT_LABELS['bottle']} {format_amount(adjust.amount, self._bottle_units)}")
+        self._queue.put_nowait(Event(action="bottle", pressed_at=adjust.pressed_at, amount=adjust.amount))
+
     # -- network side ---------------------------------------------------
 
     async def wait_idle(self) -> None:
         """Block until every queued event has been sent (or given up on)."""
+        self._finish_adjust()  # shutting down mid-adjust: log it as it stands
         await self._queue.join()
 
     async def run(self) -> None:
@@ -211,7 +284,7 @@ class Dispatcher:
             case "pee" | "poo" | "both":
                 await self._client.log_diaper(event.action, event.pressed_at)
             case "bottle":
-                await self._client.log_bottle(event.pressed_at)
+                await self._client.log_bottle(event.pressed_at, event.amount)
             case "sleep_start":
                 await self._client.start_sleep()
             case "sleep_stop":

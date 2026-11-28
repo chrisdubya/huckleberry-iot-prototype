@@ -138,7 +138,12 @@ static char statuses[2048];
 
 static void on_event(status_t status, action_t action, const char *detail)
 {
-    static const char *NAMES[] = {"sending", "success", "retrying", "failed", "ignored", "remote"};
+    static const char *NAMES[] = {"sending", "success", "retrying", "failed", "ignored", "remote", "adjusting"};
+    if (status == ST_ADJUSTING) { /* the amount is the point: record it */
+        size_t n = strlen(statuses);
+        snprintf(statuses + n, sizeof(statuses) - n, "adjusting:%s;", detail);
+        return;
+    }
     size_t len = strlen(statuses);
     snprintf(statuses + len, sizeof(statuses) - len, "%s:%s;", NAMES[status], action >= 0 ? EVENT_LABELS[action] : "-");
     (void)detail;
@@ -289,6 +294,74 @@ static void test_diaper_and_bottle(void)
     CHECK(strstr(req(4)->body, "\"amount\":{\"doubleValue\":120}") != NULL);
     CHECK(strstr(req(5)->url, "updateMask.fieldPaths=prefs.lastBottle.bottleAmount") != NULL);
     CHECK(strstr(req(5)->body, "\"bottleUnits\":{\"stringValue\":\"ml\"}") != NULL);
+}
+
+static void test_bottle_adjust(void)
+{
+    setup_deck();
+    static huck_config_t cfg = {3.5, "oz", "Formula", "left", ""};
+    huck_init(&cfg);
+    dispatcher_set_bottle(3.5, "oz", 0.5, 5);
+
+    /* one press and nothing else: nothing is sent until the window closes */
+    dispatcher_press(BTN_BOTTLE);
+    CHECK(dispatcher_adjusting());
+    dispatcher_process();
+    CHECK(nrequests == 0);
+    host_fake_uptime += 4;
+    host_fake_now += 4;
+    dispatcher_process();
+    CHECK(nrequests == 0);
+    host_fake_uptime += 2;
+    host_fake_now += 2;
+    dispatcher_process();
+    CHECK(!dispatcher_adjusting());
+    CHECK_STR(statuses, "adjusting:3.5 oz;sending:Bottle;success:Bottle;");
+    CHECK(nrequests == 3);
+    CHECK(strstr(req(1)->body, "\"amount\":{\"doubleValue\":3.5}") != NULL);
+    CHECK(strstr(req(1)->body, "\"units\":{\"stringValue\":\"oz\"}") != NULL);
+    CHECK(strstr(req(1)->body, "\"start\":{\"doubleValue\":1800000000}") != NULL); /* the first press, not the timeout */
+
+    /* nursing adds, sleep takes off, without debounce or starting a session;
+     * each press restarts the window; a second bottle press logs at once */
+    reset_requests();
+    statuses[0] = 0;
+    host_fake_uptime += 10;
+    dispatcher_press(BTN_BOTTLE);
+    host_fake_uptime += 4;
+    dispatcher_press(BTN_NURSING_TOGGLE);
+    dispatcher_press(BTN_NURSING_TOGGLE);
+    host_fake_uptime += 4;
+    dispatcher_process(); /* 8s since the bottle press, 4s since the last one: still open */
+    CHECK(dispatcher_adjusting());
+    dispatcher_press(BTN_NURSING_TOGGLE);
+    dispatcher_press(BTN_SLEEP_TOGGLE);
+    dispatcher_press(BTN_BOTTLE);
+    CHECK(!dispatcher_adjusting());
+    /* a stray tap right after it logs is ignored rather than starting anything */
+    dispatcher_press(BTN_NURSING_TOGGLE);
+    dispatcher_press(BTN_BOTTLE);
+    dispatcher_process();
+    CHECK_STR(statuses, "adjusting:3.5 oz;adjusting:4 oz;adjusting:4.5 oz;adjusting:5 oz;adjusting:4.5 oz;sending:Bottle;"
+                        "ignored:-;ignored:-;success:Bottle;");
+    CHECK(nrequests == 3);
+    CHECK(strstr(req(1)->body, "\"amount\":{\"doubleValue\":4.5}") != NULL);
+    CHECK(strstr(req(2)->body, "\"bottleAmount\":{\"doubleValue\":4.5}") != NULL);
+    CHECK(!dispatcher_sleep_active() && !dispatcher_nursing_active());
+
+    /* never below one step; a diaper press logs the bottle as it stands, then the diaper */
+    reset_requests();
+    statuses[0] = 0;
+    host_fake_uptime += 10;
+    dispatcher_press(BTN_BOTTLE);
+    for (int i = 0; i < 10; i++)
+        dispatcher_press(BTN_SLEEP_TOGGLE);
+    CHECK(strstr(statuses, "adjusting:0.5 oz;adjusting:0.5 oz;") != NULL);
+    statuses[0] = 0;
+    dispatcher_press(BTN_PEE);
+    dispatcher_process();
+    CHECK_STR(statuses, "sending:Bottle;sending:Pee diaper;success:Bottle;success:Pee diaper;");
+    CHECK(strstr(req(1)->body, "\"amount\":{\"doubleValue\":0.5}") != NULL);
 }
 
 static void test_sleep_toggle_resolves_against_server(void)
@@ -511,6 +584,7 @@ int main(void)
     test_field_paths();
     test_splitter();
     test_diaper_and_bottle();
+    test_bottle_adjust();
     test_sleep_toggle_resolves_against_server();
     test_start_sleep_merge_mask();
     test_nursing_complete_from_ios();

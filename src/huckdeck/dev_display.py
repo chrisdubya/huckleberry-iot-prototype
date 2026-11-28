@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import sys
 
-from .feedback.display import SESSION_HOLD_SECONDS, WIDTH, DeckState, Overlay, crop_strip, place_strip, render, render_session, render_strip, session_timers, ticker_items
+from .feedback.display import ADJUST_HINT, SESSION_HOLD_SECONDS, WIDTH, DeckState, Overlay, crop_strip, place_strip, render, render_session, render_strip, session_timers, ticker_items
 from .feedback.display_sim import to_png
 
 NOW = 1_800_000_000.0
@@ -56,6 +56,7 @@ SCENES = [
     ("nursing in progress", NURSING, None),
     ("asleep", ASLEEP, None),
     ("nothing logged yet", DeckState(), None),
+    ("bottle pressed: pick the amount", IDLE, Overlay("BOTTLE 3.5 oz", ADJUST_HINT)),
     ("button pressed", IDLE, Overlay("POOP DIAPER", "logging...")),
     ("logged", IDLE, Overlay("POOP DIAPER", "3:12 AM", mark="check")),
     ("nursing started", IDLE, Overlay("NURSING STARTED", "3:14 AM", mark="check")),

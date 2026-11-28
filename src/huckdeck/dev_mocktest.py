@@ -43,8 +43,9 @@ class FakeClient:
     async def log_diaper(self, mode: str, pressed_at: datetime) -> None:
         self.calls.append(f"diaper:{mode}")
 
-    async def log_bottle(self, pressed_at: datetime) -> None:
-        self.calls.append("bottle")
+    async def log_bottle(self, pressed_at: datetime, amount: float | None = None) -> None:
+        self.calls.append("bottle" if amount is None else f"bottle:{amount:g}")
+        self.bottle_at = pressed_at
 
     async def start_sleep(self) -> None:
         self.calls.append("sleep_start")
@@ -61,6 +62,66 @@ class FakeClient:
     async def complete_nursing(self) -> None:
         self.calls.append("nursing_stop")
         self.active["nursing"] = False
+
+
+async def test_bottle_adjust(client: FakeClient, state: Path) -> None:
+    """The bottle button opens an amount to adjust; sleep/nursing step it down/up."""
+    events: list[tuple[str, str]] = []
+    dispatcher = Dispatcher(
+        client=client, state_path=state, debounce_seconds=2.0, on_event=lambda s, a, d: events.append((s, d)),
+        bottle_amount=3.5, bottle_units="oz", bottle_step=0.5, adjust_seconds=0.3,
+    )
+    consumer = asyncio.create_task(dispatcher.run())
+    sessions_before = (dispatcher.sleep_active, dispatcher.nursing_active)
+
+    def reset() -> None:
+        client.calls.clear()
+        events.clear()
+        dispatcher._last_press.clear()
+
+    # one press and nothing else: the default, logged when the window closes,
+    # stamped with the time of the press
+    reset()
+    before = datetime.now()
+    dispatcher.press("bottle")
+    after = datetime.now()
+    assert client.calls == [] and events == [("adjusting", "3.5 oz")], (client.calls, events)
+    await asyncio.sleep(0.5)
+    await dispatcher.wait_idle()
+    assert client.calls == ["bottle:3.5"], client.calls
+    assert before <= client.bottle_at <= after
+    assert [s for s, _ in events] == ["adjusting", "sending", "success"], events
+
+    # nursing adds, sleep takes off; neither starts a session, and repeated
+    # presses aren't debounced; a second bottle press logs straight away
+    reset()
+    dispatcher.press("bottle")
+    for name in ("nursing_toggle", "nursing_toggle", "nursing_toggle", "sleep_toggle"):
+        dispatcher.press(name)
+    assert [d for _, d in events] == ["3.5 oz", "4 oz", "4.5 oz", "5 oz", "4.5 oz"], events
+    dispatcher.press("bottle")
+    await dispatcher.wait_idle()
+    assert client.calls == ["bottle:4.5"], client.calls
+    assert (dispatcher.sleep_active, dispatcher.nursing_active) == sessions_before
+    # a stray tap right after it logs is ignored rather than starting anything
+    dispatcher.press("nursing_toggle")
+    dispatcher.press("bottle")
+    await asyncio.sleep(0.5)
+    await dispatcher.wait_idle()
+    assert client.calls == ["bottle:4.5"], client.calls
+    assert (dispatcher.sleep_active, dispatcher.nursing_active) == sessions_before
+
+    # it never goes below one step
+    reset()
+    dispatcher.press("bottle")
+    for _ in range(10):
+        dispatcher.press("sleep_toggle")
+    assert events[-1] == ("adjusting", "0.5 oz"), events[-1]
+    # a diaper press logs the bottle as it stands, then the diaper
+    dispatcher.press("pee")
+    await dispatcher.wait_idle()
+    assert client.calls == ["bottle:0.5", "diaper:pee"], client.calls
+    consumer.cancel()
 
 
 def press_pin(bcm: int) -> None:
@@ -135,12 +196,14 @@ async def main() -> None:
     assert led._led._blink_thread is None and led._led.color == (1, 0, 0)
     assert not led._retrying
 
+    await test_bottle_adjust(client, state)
+
     os.kill(os.getpid(), signal.SIGTERM)  # gpio.run exits like a systemd stop
     await input_task
     consumer.cancel()
     led.close()
     state.unlink(missing_ok=True)
-    print("mock GPIO test OK — 6 buttons, toggles, remote sync, LED states all good")
+    print("mock GPIO test OK — 6 buttons, toggles, remote sync, LED states, bottle adjust all good")
 
 
 if __name__ == "__main__":

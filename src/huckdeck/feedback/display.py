@@ -15,7 +15,8 @@ While a nursing or sleep session is running, the panel alternates: one big
 live timer for it (drifting a few pixels now and then against burn-in) holds
 for SESSION_HOLD_SECONDS, then the layout's other info comes by — the ticker
 scrolls through once, or the panes show for SESSION_PANES_SECONDS — and the
-timer returns. A button press shows the event's name straight away, a check mark
+timer returns. The bottle button shows the amount to log, which the sleep and
+nursing buttons step down and up until it is logged. A button press shows the event's name straight away, a check mark
 and the time once Huckleberry has it, then back to the layout; "retrying"
 while a send is retried, a cross if it's lost. The panel runs at full
 brightness after a press and dims after `dim_after_seconds` without one.
@@ -46,6 +47,7 @@ FAINT = 50
 SUCCESS_SECONDS = 3.0
 FAILED_SECONDS = 5.0
 REMOTE_SECONDS = 3.0
+ADJUST_HINT = "- sleep   nursing +   bottle = log"
 
 DIAPER_LABELS = {"pee": "PEE", "poo": "POOP", "both": "PEE+POOP", "dry": "DRY"}
 DIAPER_EMOJI = {"pee": "💧", "poo": "💩", "both": "💧💩", "dry": "DRY"}
@@ -495,6 +497,9 @@ class Display:
                 self._overlay = Overlay(title, "NOT LOGGED", mark="cross", until=now + FAILED_SECONDS)
             case "remote":
                 self._overlay = Overlay(title, "from the app", until=now + REMOTE_SECONDS)
+            case "adjusting":
+                self.touch(now)
+                self._overlay = Overlay(f"{title} {detail}", ADJUST_HINT)
             case "ignored":
                 pass
 

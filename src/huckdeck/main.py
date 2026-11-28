@@ -30,7 +30,7 @@ EVENT_KEY_HELP = {
     "nursing_toggle": "nursing start/stop",
 }
 
-STATUS_PREFIX = {"sending": "⏳", "success": "✓", "retrying": "⚠", "failed": "✗", "remote": "↻"}
+STATUS_PREFIX = {"sending": "⏳", "success": "✓", "retrying": "⚠", "failed": "✗", "remote": "↻", "adjusting": "±"}
 
 
 def _find_config() -> Path:
@@ -43,6 +43,8 @@ def _find_config() -> Path:
 def _print_status(status: str, action: str, detail: str) -> None:
     if status == "ignored":
         print(f"\r\033[K({detail})")
+    elif status == "adjusting":
+        print(f"\r\033[K± Bottle {detail}  (sleep −, nursing +, bottle logs it)")
     else:
         print(f"\r\033[K{STATUS_PREFIX[status]} {detail}")
 
@@ -113,6 +115,7 @@ async def main(argv: list[str] | None = None) -> int:
         print(f"Connected. Logging events for: {client.child_name}\n")
 
         dispatcher: Dispatcher | None = None
+        bottle_config = config.get("bottle") or {}
         totals_due = asyncio.Event()  # set whenever today's counts may have changed
 
         def on_event(status: str, action: str, detail: str) -> None:
@@ -134,6 +137,10 @@ async def main(argv: list[str] | None = None) -> int:
             state_path=STATE_PATH,
             debounce_seconds=float(config.get("debounce_seconds", 2)),
             on_event=on_event,
+            bottle_amount=float(bottle_config.get("amount", 120)),
+            bottle_units=bottle_config.get("units", "ml"),
+            bottle_step=float(bottle_config.get("step", 0.5)),
+            adjust_seconds=float(bottle_config.get("adjust_seconds", 5)),
         )
         led.set_sessions(dispatcher.sleep_active, dispatcher.nursing_active)
         if dispatcher.sleep_active:

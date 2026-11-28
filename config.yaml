@@ -4,10 +4,12 @@
 # on the account (a warning is printed if there is more than one).
 child_uid: ""
 
-# Defaults applied when the bottle button is pressed.
+# The bottle button shows the amount first; adjust it, then it logs.
 bottle:
-  amount: 120
-  units: ml            # ml or oz
+  amount: 3.5          # what the display starts on
+  units: oz            # ml or oz
+  step: 0.5            # sleep button takes this much off, nursing button adds it
+  adjust_seconds: 5    # logs after this long without a press (or press bottle again); 0 = log the default at once
   type: Formula        # Formula, Breast Milk, Cow Milk, ...
 
 # Which side a nursing session starts on: left or right.

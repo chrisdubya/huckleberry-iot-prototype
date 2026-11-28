@@ -35,11 +35,22 @@ menu "huckdeck"
 
     menu "Events"
         config HUCKDECK_BOTTLE_AMOUNT
-            int "Bottle button: amount"
-            default 120
+            string "Bottle button: starting amount (decimals allowed, e.g. 3.5)"
+            default "3.5"
+        config HUCKDECK_BOTTLE_STEP
+            string "Bottle button: adjust step (sleep takes it off, nursing adds it)"
+            default "0.5"
+        config HUCKDECK_BOTTLE_ADJUST_SECONDS
+            int "Bottle button: seconds to adjust before it logs (0 = log at once)"
+            default 5
+            range 0 30
+            help
+                After the bottle button the display shows the amount. The sleep
+                button takes a step off and the nursing button adds one; it logs
+                on a second bottle press or after this long without a press.
         config HUCKDECK_BOTTLE_UNITS
             string "Bottle button: units (ml or oz)"
-            default "ml"
+            default "oz"
         config HUCKDECK_BOTTLE_TYPE
             string "Bottle button: type (Formula, Breast Milk, Cow Milk, ...)"
             default "Formula"

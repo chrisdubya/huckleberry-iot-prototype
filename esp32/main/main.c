@@ -36,7 +36,7 @@ static const char *TAG = "huckdeck";
 static EventGroupHandle_t totals_events;
 static bool display_enabled;
 
-static const char *STATUS_PREFIX[] = {"⏳", "✓", "⚠", "✗", "(ignored)", "↻"};
+static const char *STATUS_PREFIX[] = {"⏳", "✓", "⚠", "✗", "(ignored)", "↻", "± Bottle"};
 
 /* -- status fan-out (main.on_event) ------------------------------------- */
 
@@ -91,7 +91,8 @@ static void dispatcher_task(void *arg)
     (void)arg;
     for (;;) {
         dispatcher_process();
-        hd_event_wait(1000);
+        /* while a bottle amount is being picked, check its deadline more often */
+        hd_event_wait(dispatcher_adjusting() ? 100 : 1000);
     }
 }
 
@@ -188,7 +189,7 @@ void app_main(void)
 
     firebase_auth_init(CONFIG_HUCKDECK_HUCKLEBERRY_EMAIL, CONFIG_HUCKDECK_HUCKLEBERRY_PASSWORD);
     huck_config_t hcfg = {
-        .amount = CONFIG_HUCKDECK_BOTTLE_AMOUNT,
+        .amount = strtod(CONFIG_HUCKDECK_BOTTLE_AMOUNT, NULL),
         .units = CONFIG_HUCKDECK_BOTTLE_UNITS,
         .type = CONFIG_HUCKDECK_BOTTLE_TYPE,
         .nursing_side = CONFIG_HUCKDECK_NURSING_START_SIDE,
@@ -205,6 +206,8 @@ void app_main(void)
     ESP_LOGI(TAG, "Connected. Logging events for: %s", huck_child_name());
 
     dispatcher_init(CONFIG_HUCKDECK_DEBOUNCE_SECONDS, on_event);
+    dispatcher_set_bottle(hcfg.amount, hcfg.units, strtod(CONFIG_HUCKDECK_BOTTLE_STEP, NULL),
+                          CONFIG_HUCKDECK_BOTTLE_ADJUST_SECONDS);
     led_set_sessions(dispatcher_sleep_active(), dispatcher_nursing_active());
     if (dispatcher_sleep_active())
         ESP_LOGI(TAG, "Resumed with a sleep session in progress (press its button to complete it)");

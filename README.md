@@ -35,7 +35,7 @@ defaults):
 | 1 | Pee diaper |
 | 2 | Poop diaper |
 | 3 | Both |
-| 4 | Bottle (default 120ml formula) |
+| 4 | Bottle (3.5oz formula; then sleep −0.5 / nursing +0.5, logs on a second press or after 5s) |
 | 5 | Sleep start / stop |
 | 6 | Nursing start / stop |
 | q | Quit |
