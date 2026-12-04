@@ -515,6 +515,9 @@ static void test_day_totals(void)
     CHECK(totals.diapers == 3);
     CHECK(totals.nursing_count == 2);
     CHECK(totals.nursing_seconds == 780);
+    CHECK(totals.sleep_count == 3 && totals.sleep_seconds == 0); /* the canned entries carry no `duration` */
+    CHECK(strstr(req(4)->url, "/sleep/kid1:runQuery") != NULL);
+    CHECK(strstr(req(4)->body, "{\"fieldPath\":\"duration\"}") != NULL);
     CHECK(strstr(req(0)->url, "/feed/kid1:runQuery") != NULL || strstr(req(0)->url, "/diaper/kid1:runQuery") != NULL);
     CHECK(strstr(req(0)->body, "\"op\":\"GREATER_THAN_OR_EQUAL\",\"value\":{\"doubleValue\":") != NULL);
     CHECK(strstr(req(1)->body, "\"fieldPath\":\"multi\"},\"op\":\"EQUAL\",\"value\":{\"booleanValue\":true}") != NULL);
@@ -576,6 +579,19 @@ static void test_display_docs(void)
     CHECK(s->nursing_segment_start == 1799999800.0); /* ms -> s */
     CHECK_STR(s->last_feed_detail, "12m L");         /* round(750/60) = 12 (half to even) */
     cJSON_Delete(feed);
+
+    cJSON *sleep = cJSON_Parse("{\"timer\":{\"mapValue\":{\"fields\":{\"active\":{\"booleanValue\":false}}}},"
+                               "\"prefs\":{\"mapValue\":{\"fields\":{\"lastSleep\":{\"mapValue\":{\"fields\":{"
+                               "\"start\":{\"integerValue\":\"1799990000\"},\"duration\":{\"integerValue\":\"3900\"}}}}}}}}");
+    sleep_doc_t sd;
+    huck_parse_sleep(sleep, &sd);
+    display_on_sleep_doc(&sd);
+    CHECK(!s->has_sleep_start && s->has_last_sleep);
+    CHECK(s->last_sleep_start == 1799990000.0 && s->last_sleep_duration == 3900);
+    cJSON_Delete(sleep);
+    /* a sleep total reaches the state alongside the others */
+    display_set_totals(6, 8, 9300, 4, 34800);
+    CHECK(s->has_totals && s->sleep_count_today == 4 && s->sleep_seconds_today == 34800);
 }
 
 int main(void)

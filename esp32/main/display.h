@@ -30,6 +30,9 @@ typedef struct {
     double nursing_segment_start;
     bool has_sleep_start;
     double sleep_start;
+    bool has_last_sleep;         /* the latest completed sleep */
+    double last_sleep_start;
+    double last_sleep_duration;  /* seconds */
     bool has_last_feed;
     double last_feed_start;
     char last_feed_kind[8];      /* "nursing" / "bottle" */
@@ -41,6 +44,8 @@ typedef struct {
     int diapers_today;
     int nursing_count_today;
     double nursing_seconds_today;
+    int sleep_count_today;
+    double sleep_seconds_today;
 } deck_state_t;
 
 /* Parsed feed/{child} document, the fields the display and dispatcher use. */
@@ -62,6 +67,8 @@ typedef struct {
     bool timer_active;
     bool has_timer_start;
     double timer_start_ms;
+    bool has_last;
+    double last_start, last_duration;    /* prefs.lastSleep, seconds */
 } sleep_doc_t;
 
 typedef struct {
@@ -90,7 +97,7 @@ void display_on_event(status_t status, action_t action, const char *detail, doub
 void display_on_sleep_doc(const sleep_doc_t *doc);
 void display_on_feed_doc(const feed_doc_t *doc);
 void display_on_diaper_doc(const diaper_doc_t *doc);
-void display_set_totals(int diapers, int nursing_count, double nursing_seconds);
+void display_set_totals(int diapers, int nursing_count, double nursing_seconds, int sleep_count, double sleep_seconds);
 
 /* Direct state access for previews/tests (no locking). */
 deck_state_t *display_state(void);

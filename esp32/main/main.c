@@ -59,6 +59,7 @@ static void on_doc(const char *collection, const cJSON *fields)
         huck_parse_sleep(fields, &doc);
         display_on_sleep_doc(&doc);
         dispatcher_sync_remote(KIND_SLEEP, doc.timer_active);
+        xEventGroupSetBits(totals_events, TOTALS_DUE_BIT); /* a change made in the app */
     } else if (!strcmp(collection, "feed")) {
         feed_doc_t doc;
         huck_parse_feed(fields, &doc);
@@ -113,7 +114,7 @@ static void totals_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(2000)); /* let Huckleberry finish writing the interval we just logged */
         day_totals_t totals;
         if (huck_day_totals(CONFIG_HUCKDECK_DAY_STARTS_AT, &totals) == 0) {
-            display_set_totals(totals.diapers, totals.nursing_count, totals.nursing_seconds);
+            display_set_totals(totals.diapers, totals.nursing_count, totals.nursing_seconds, totals.sleep_count, totals.sleep_seconds);
             last_day = totals.day_start;
         } else {
             ESP_LOGW(TAG, "Couldn't refresh daily totals"); /* the old counts stay up */
@@ -179,7 +180,7 @@ void app_main(void)
                            CONFIG_HUCKDECK_OLED_DC_GPIO, CONFIG_HUCKDECK_OLED_RST_GPIO};
     display_enabled = ssd1322_init(&pins, dcfg.brightness) == 0;
     if (display_enabled)
-        xTaskCreate(display_task, "display", 6144, NULL, 4, NULL);
+        xTaskCreate(display_task, "display", 8192, NULL, 4, NULL);
 #endif
 
     wifi_connect(CONFIG_HUCKDECK_WIFI_SSID, CONFIG_HUCKDECK_WIFI_PASSWORD);

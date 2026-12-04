@@ -25,6 +25,10 @@ IDLE = DeckState(
     diapers_today=6,
     nursing_count_today=8,
     nursing_seconds_today=2 * 3600 + 35 * 60,
+    last_sleep_start=NOW - 190 * 60,
+    last_sleep_duration=65 * 60,
+    sleep_count_today=4,
+    sleep_seconds_today=9 * 3600 + 40 * 60,
 )
 BOTTLE = DeckState(
     last_feed_start=NOW - 25 * 60,

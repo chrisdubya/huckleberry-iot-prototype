@@ -5,7 +5,8 @@ Two layouts, chosen by `display: mode:` in config.yaml:
   ticker — one line scrolling continuously (nothing ever sits still, so the
            OLED doesn't burn in): the date and time, then the latest
            diaper and today's diaper count, then the latest nursing session
-           and today's nursing total.
+           and today's nursing total, then the latest sleep (how long it
+           ran, and how long ago it ended) and today's sleep total.
            "Today" runs from the configured day start (8am). Event types are
            drawn as emoji (💧 pee, 💩 poop, 🤱 nursing, 😴 sleep, 🍼 bottle)
            from the bundled monochrome Noto Emoji font.
@@ -74,6 +75,8 @@ class DeckState:
     nursing_banked: float = 0.0  # seconds fed before the current segment
     nursing_segment_start: float | None = None
     sleep_start: float | None = None  # set while a sleep session is running
+    last_sleep_start: float | None = None  # the latest completed sleep
+    last_sleep_duration: float = 0.0  # seconds
     last_feed_start: float | None = None
     last_feed_kind: str = ""  # "nursing" / "bottle"
     last_feed_detail: str = ""  # e.g. "12m L", "120ml"
@@ -83,6 +86,8 @@ class DeckState:
     diapers_today: int | None = None
     nursing_count_today: int | None = None
     nursing_seconds_today: float = 0.0
+    sleep_count_today: int | None = None
+    sleep_seconds_today: float = 0.0
 
 
 @dataclass
@@ -262,7 +267,10 @@ def ticker_items(state: DeckState, now: float) -> list[list[tuple[str, int]]]:
     """The ticker's items, each a list of (text, fill) runs: dim labels, bright values.
 
     The date and time first, then grouped by kind: the diaper group (latest,
-    then today's total), then the nursing group (latest, then today's total).
+    then today's total), then the nursing group and the sleep group (each
+    the latest, then today's total). The latest sleep reads as its length and
+    the time since it ended; it is left out while a sleep session is running
+    (the session timer covers that).
     """
     clock, _, meridiem = _clock(now).partition(" ")
     items: list[list[tuple[str, int]]] = [[(f"{_date(now)} ", DIM), (clock, BRIGHT), (f" {meridiem}", DIM)]]
@@ -287,6 +295,17 @@ def ticker_items(state: DeckState, now: float) -> list[list[tuple[str, int]]]:
     if state.nursing_count_today is not None:
         n = state.nursing_count_today
         items.append([(f"TODAY {NURSING_EMOJI} ", DIM), (format_hours(state.nursing_seconds_today), BRIGHT), (", ", DIM), (str(n), BRIGHT), (" FEED" + ("" if n == 1 else "S"), DIM)])
+
+    # then the sleep group: latest (length, time since waking), then today's total
+    if state.sleep_start is None:
+        if state.last_sleep_start is not None:
+            ago = format_ago(now - (state.last_sleep_start + state.last_sleep_duration))
+            items.append([(f"{SLEEP_EMOJI} {format_hours(state.last_sleep_duration)} ", DIM), (ago, BRIGHT), ("" if ago == "now" else " ago", DIM)])
+        else:
+            items.append([(f"{SLEEP_EMOJI} ", DIM), ("--", BRIGHT)])
+    if state.sleep_count_today is not None:
+        n = state.sleep_count_today
+        items.append([(f"TODAY {SLEEP_EMOJI} ", DIM), (format_hours(state.sleep_seconds_today), BRIGHT), (", ", DIM), (str(n), BRIGHT), (" SLEEP" + ("" if n == 1 else "S"), DIM)])
     return items
 
 
@@ -511,6 +530,10 @@ class Display:
         if collection == "sleep":
             running = bool(timer and timer.active and timer.timerStartTime)
             state.sleep_start = float(timer.timerStartTime) / 1000 if running else None  # sleep timer is in ms
+            last = prefs.lastSleep if prefs else None
+            if last is not None and last.start is not None:
+                state.last_sleep_start = epoch_seconds(last.start)
+                state.last_sleep_duration = float(last.duration or 0)
         elif collection == "diaper":
             last = prefs.lastDiaper if prefs else None
             if last is not None and last.start is not None:
@@ -546,10 +569,12 @@ class Display:
             detail = f"{float(bottle.bottleAmount):g}{bottle.bottleUnits or ''}" if bottle.bottleAmount else ""
             self.state.last_feed_start, self.state.last_feed_kind, self.state.last_feed_detail = bottle_start, "bottle", detail
 
-    def set_totals(self, diapers: int, nursing_count: int, nursing_seconds: float) -> None:
+    def set_totals(self, diapers: int, nursing_count: int, nursing_seconds: float, sleep_count: int, sleep_seconds: float) -> None:
         self.state.diapers_today = diapers
         self.state.nursing_count_today = nursing_count
         self.state.nursing_seconds_today = nursing_seconds
+        self.state.sleep_count_today = sleep_count
+        self.state.sleep_seconds_today = sleep_seconds
 
     def close(self) -> None:
         pass
@@ -564,7 +589,7 @@ class NullDisplay:
     def on_doc(self, collection: str, doc: Any) -> None:
         pass
 
-    def set_totals(self, diapers: int, nursing_count: int, nursing_seconds: float) -> None:
+    def set_totals(self, diapers: int, nursing_count: int, nursing_seconds: float, sleep_count: int, sleep_seconds: float) -> None:
         pass
 
     def close(self) -> None:

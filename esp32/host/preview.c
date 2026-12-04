@@ -43,6 +43,11 @@ static void state_idle(void)
     s->diapers_today = 6;
     s->nursing_count_today = 8;
     s->nursing_seconds_today = 2 * 3600 + 35 * 60;
+    s->has_last_sleep = true;
+    s->last_sleep_start = NOW - 190 * 60;
+    s->last_sleep_duration = 65 * 60;
+    s->sleep_count_today = 4;
+    s->sleep_seconds_today = 9 * 3600 + 40 * 60;
 }
 
 static void state_bottle(void)
@@ -104,7 +109,7 @@ int main(int argc, char **argv)
     gfx_t probe;
     gfx_init(&probe, probe_px, GFX_WIDTH, GFX_HEIGHT);
     display_frame(&probe, NOW); /* builds the strip */
-    for (int offset = 0; offset < 1970 && nscenes < 9; offset += 230) {
+    for (int offset = 0; offset < 3002 && nscenes < 14; offset += 230) {
         /* ticker_speed 34px/s: advance time so the scroll offset is `offset` */
         char *caption = malloc(48);
         snprintf(caption, 48, "ticker, %dpx in", offset);

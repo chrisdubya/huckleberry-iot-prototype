@@ -42,6 +42,8 @@ class DayTotals:
     diapers: int
     nursing_count: int
     nursing_seconds: float
+    sleep_count: int
+    sleep_seconds: float
 
 
 def day_start(now: datetime, day_start_hour: int) -> datetime:
@@ -182,7 +184,11 @@ class HuckClient:
                 _LOGGER.warning("Keep-alive tick failed; will retry", exc_info=True)
 
     async def day_totals(self, day_start_hour: int) -> DayTotals:
-        """Diapers and nursing logged since day_start_hour o'clock (local time)."""
+        """Diapers, nursing and sleep logged since day_start_hour o'clock (local time).
+
+        Each is counted by when it started, so a sleep still running isn't in
+        the total until it is completed.
+        """
         now = datetime.now(self._tz)
         start = day_start(now, day_start_hour)
         await self._fresh()
@@ -190,7 +196,9 @@ class HuckClient:
         feeds = await self._api.list_feed_intervals(self.child_uid, start, now)
         nursing = [f for f in feeds if getattr(f, "mode", None) == "breast"]
         seconds = sum(float(getattr(f, "leftDuration", 0) or 0) + float(getattr(f, "rightDuration", 0) or 0) for f in nursing)
-        return DayTotals(start, len(diapers), len(nursing), seconds)
+        sleeps = await self._api.list_sleep_intervals(self.child_uid, start, now)
+        sleep_seconds = sum(float(getattr(s, "duration", 0) or 0) for s in sleeps)
+        return DayTotals(start, len(diapers), len(nursing), seconds, len(sleeps), sleep_seconds)
 
     async def close(self) -> None:
         await self._api.stop_all_listeners()
