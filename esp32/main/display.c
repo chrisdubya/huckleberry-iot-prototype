@@ -50,7 +50,7 @@ static struct {
     overlay_t overlay;
     double last_input;
     /* ticker scroll bookkeeping (display.Display._ticker_frame) */
-    char strip_key[256];
+    char strip_key[512];
     int strip_width;
     double scroll_start;
     double scroll_offset; /* px into the strip at scroll_start */
@@ -327,7 +327,7 @@ typedef struct {
     int nruns;
 } item_t;
 
-#define TICKER_MAX_ITEMS 5
+#define TICKER_MAX_ITEMS 7
 
 static void add_run(item_t *item, uint8_t fill, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 static void add_run(item_t *item, uint8_t fill, const char *fmt, ...)
@@ -344,7 +344,8 @@ static void add_run(item_t *item, uint8_t fill, const char *fmt, ...)
         item->nruns--; /* Pillow draws nothing for "", skip it */
 }
 
-/* display.ticker_items: the date and time, the diaper group (latest, today's total), then the nursing group. */
+/* display.ticker_items: the date and time, the diaper group (latest, today's total), then the nursing
+ * group and the sleep group. The latest sleep is left out while a sleep session is running. */
 static int ticker_items(const deck_state_t *s, double now, item_t *items)
 {
     int n = 0;
@@ -400,6 +401,29 @@ static int ticker_items(const deck_state_t *s, double now, item_t *items)
         add_run(it, BRIGHT, "%d", count);
         add_run(it, DIM, " FEED%s", count == 1 ? "" : "S");
     }
+    if (!s->has_sleep_start) {
+        item_t *it = &items[n++];
+        if (s->has_last_sleep) {
+            format_ago(now - (s->last_sleep_start + s->last_sleep_duration), ago, sizeof(ago));
+            format_hours(s->last_sleep_duration, hours, sizeof(hours));
+            add_run(it, DIM, "%s %s ", SLEEP_EMOJI, hours);
+            add_run(it, BRIGHT, "%s", ago);
+            add_run(it, DIM, "%s", strcmp(ago, "now") ? " ago" : "");
+        } else {
+            add_run(it, DIM, "%s ", SLEEP_EMOJI);
+            add_run(it, BRIGHT, "--");
+        }
+    }
+    if (s->has_totals) {
+        int count = s->sleep_count_today;
+        format_hours(s->sleep_seconds_today, hours, sizeof(hours));
+        item_t *it = &items[n++];
+        add_run(it, DIM, "TODAY %s ", SLEEP_EMOJI);
+        add_run(it, BRIGHT, "%s", hours);
+        add_run(it, DIM, ", ");
+        add_run(it, BRIGHT, "%d", count);
+        add_run(it, DIM, " SLEEP%s", count == 1 ? "" : "S");
+    }
     return n;
 }
 
@@ -433,7 +457,7 @@ static double scroll_offset(double now)
 static int update_strip(double now, item_t *items)
 {
     int n = ticker_items(&D.state, now, items);
-    char key[256] = "";
+    char key[512] = "";
     size_t len = 0;
     for (int i = 0; i < n && len < sizeof(key) - 1; i++)
         for (int r = 0; r < items[i].nruns && len < sizeof(key) - 1; r++)
@@ -651,6 +675,11 @@ void display_on_sleep_doc(const sleep_doc_t *doc)
     bool running = doc->timer_active && doc->has_timer_start && doc->timer_start_ms != 0;
     D.state.has_sleep_start = running;
     D.state.sleep_start = running ? doc->timer_start_ms / 1000 : 0; /* sleep timer is in ms */
+    if (doc->has_last) {
+        D.state.has_last_sleep = true;
+        D.state.last_sleep_start = epoch_seconds(doc->last_start);
+        D.state.last_sleep_duration = doc->last_duration;
+    }
     hd_unlock();
 }
 
@@ -714,12 +743,14 @@ void display_on_feed_doc(const feed_doc_t *doc)
     hd_unlock();
 }
 
-void display_set_totals(int diapers, int nursing_count, double nursing_seconds)
+void display_set_totals(int diapers, int nursing_count, double nursing_seconds, int sleep_count, double sleep_seconds)
 {
     hd_lock();
     D.state.has_totals = true;
     D.state.diapers_today = diapers;
     D.state.nursing_count_today = nursing_count;
     D.state.nursing_seconds_today = nursing_seconds;
+    D.state.sleep_count_today = sleep_count;
+    D.state.sleep_seconds_today = sleep_seconds;
     hd_unlock();
 }

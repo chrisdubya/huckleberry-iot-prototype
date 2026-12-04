@@ -124,6 +124,8 @@ void huck_parse_sleep(const cJSON *fields, sleep_doc_t *out)
     memset(out, 0, sizeof(*out));
     fs_get_bool(fields, "timer.active", &out->timer_active);
     out->has_timer_start = fs_get_number(fields, "timer.timerStartTime", &out->timer_start_ms);
+    out->has_last = fs_get_number(fields, "prefs.lastSleep.start", &out->last_start);
+    fs_get_number(fields, "prefs.lastSleep.duration", &out->last_duration);
 }
 
 void huck_parse_feed(const cJSON *fields, feed_doc_t *out)
@@ -633,9 +635,11 @@ double huck_day_start(double now, int day_start_hour)
     return (double)start;
 }
 
+typedef enum { TOTAL_DIAPERS, TOTAL_FEEDS, TOTAL_SLEEPS } total_kind_t;
+
 typedef struct {
     double start, end;
-    bool feed;
+    total_kind_t kind;
     int count;
     double seconds;
 } totals_ctx_t;
@@ -646,7 +650,11 @@ static void count_entry(totals_ctx_t *ctx, const cJSON *fields)
     if (!fs_get_number(fields, "start", &start) || start < ctx->start || start >= ctx->end)
         return;
     const char *mode = fs_get_string(fields, "mode");
-    if (ctx->feed) {
+    if (ctx->kind == TOTAL_SLEEPS) {
+        double duration = 0;
+        fs_get_number(fields, "duration", &duration);
+        ctx->seconds += duration;
+    } else if (ctx->kind == TOTAL_FEEDS) {
         if (!mode || strcmp(mode, "breast"))
             return;
         double l = 0, r = 0;
@@ -718,8 +726,8 @@ static int count_collection(const char *collection, totals_ctx_t *ctx)
     /* only the fields the count needs: keeps responses small on a microcontroller */
     cJSON *select = cJSON_AddObjectToObject(q, "select");
     cJSON *sel_fields = cJSON_AddArrayToObject(select, "fields");
-    static const char *const WANTED[] = {"start", "mode", "multi", "leftDuration", "rightDuration"};
-    for (int i = 0; i < 5; i++)
+    static const char *const WANTED[] = {"start", "mode", "multi", "leftDuration", "rightDuration", "duration"};
+    for (int i = 0; i < 6; i++)
         cJSON_AddItemToArray(sel_fields, field_ref(WANTED[i]));
     if (fs_run_query(parent, q, regular_doc, ctx))
         return -1;
@@ -736,13 +744,16 @@ int huck_day_totals(int day_start_hour, day_totals_t *out)
 {
     double now = hd_now();
     double start = huck_day_start(now, day_start_hour);
-    totals_ctx_t diapers = {start, now, false, 0, 0};
-    totals_ctx_t feeds = {start, now, true, 0, 0};
-    if (count_collection("diaper", &diapers) || count_collection("feed", &feeds))
+    totals_ctx_t diapers = {start, now, TOTAL_DIAPERS, 0, 0};
+    totals_ctx_t feeds = {start, now, TOTAL_FEEDS, 0, 0};
+    totals_ctx_t sleeps = {start, now, TOTAL_SLEEPS, 0, 0};
+    if (count_collection("diaper", &diapers) || count_collection("feed", &feeds) || count_collection("sleep", &sleeps))
         return -1;
     out->day_start = start;
     out->diapers = diapers.count;
     out->nursing_count = feeds.count;
     out->nursing_seconds = feeds.seconds;
+    out->sleep_count = sleeps.count;
+    out->sleep_seconds = sleeps.seconds;
     return 0;
 }

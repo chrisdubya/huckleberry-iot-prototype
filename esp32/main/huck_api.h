@@ -49,6 +49,8 @@ typedef struct {
     int diapers;
     int nursing_count;
     double nursing_seconds;
+    int sleep_count;
+    double sleep_seconds;
 } day_totals_t;
 double huck_day_start(double now, int day_start_hour);
 int huck_day_totals(int day_start_hour, day_totals_t *out);

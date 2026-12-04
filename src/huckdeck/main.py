@@ -129,7 +129,7 @@ async def main(argv: list[str] | None = None) -> int:
 
         def on_doc(collection: str, doc: object) -> None:
             display.on_doc(collection, doc)
-            if collection in ("diaper", "feed"):
+            if collection in ("diaper", "feed", "sleep"):
                 totals_due.set()  # a change made in the app
 
         dispatcher = Dispatcher(
@@ -199,7 +199,7 @@ async def _refresh_totals(client: HuckClient, display, day_start_hour: int, due:
         try:
             await asyncio.sleep(2)  # let Huckleberry finish writing the interval we just logged
             totals = await client.day_totals(day_start_hour)
-            display.set_totals(totals.diapers, totals.nursing_count, totals.nursing_seconds)
+            display.set_totals(totals.diapers, totals.nursing_count, totals.nursing_seconds, totals.sleep_count, totals.sleep_seconds)
             last_day = totals.day_start
         except Exception:  # noqa: BLE001 — offline etc.; the old counts stay up
             logging.getLogger(__name__).warning("Couldn't refresh daily totals", exc_info=True)

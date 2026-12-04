@@ -78,8 +78,9 @@ uv run --extra pi python -m huckdeck.dev_mocktest
 
 A single line scrolls continuously (nothing sits still, so the OLED doesn't
 burn in): the date and time, the latest diaper and today's diaper count,
-then the latest nursing session and today's nursing total — "today" runs
-8am to 8am. Event
+then the latest nursing session and today's nursing total, then the latest
+sleep (how long it ran and how long ago it ended) and today's sleep total —
+"today" runs 8am to 8am, and a sleep counts once it is completed. Event
 types are emoji (💧 pee, 💩 poop, 🤱 nursing, 😴 sleep, 🍼 bottle). While a
 nursing or sleep session is being timed, the panel alternates: one big live
 timer holds for 20 seconds, the ticker scrolls through once, and the timer
